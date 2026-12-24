@@ -2,6 +2,25 @@
 
 Page Capture is a local utility for turning a fixed screen region into an ordered image-based PDF. Select a page area once, capture one sharp image per page, review or undo captures, and export the final sequence without uploading the source material.
 
+## Development checkpoint — 2026-12-24
+
+Windows preview is under active development. Reported local 0.2.7.dev0 extracted portable checks and 30/30 replay turns passed; continuous-scroll stitching, live auto-advance and clean-machine OCR remain release gates. Native macOS port is separate pre-release work.
+
+- [Current development record and complete open issue/PR inventory](docs/DEVELOPMENT_CHECKPOINT_2026-12-24.md)
+- [Issues (2 open at checkpoint)](https://github.com/reycarrorg/page-capture/issues)
+- [Pull requests (2 open at checkpoint)](https://github.com/reycarrorg/page-capture/pulls)
+
+### Remaining acceptance work
+
+- [#11: Continuous-scroll capture: detect overlap and prevent missing content](https://github.com/reycarrorg/page-capture/issues/11)
+- [#10: Release readiness: verify Windows portable build and reader workflows](https://github.com/reycarrorg/page-capture/issues/10)
+
+### Pull request review
+
+2 open pull requests (including 0 drafts). Review individually against the current development checkpoint; open does not mean approved or merged.
+
+Project goals prioritize local processing, privacy, transparent source, performance and practical quality-of-life improvements where applicable. Installation and usage instructions below describe the repository's verified or documented baseline; local work and pending reviews are not a consumer-ready release. Existing licenses and third-party notices continue to apply.
+
 ## Project status
 
 - `windows/` contains the maintained Windows desktop app and reproducible portable build.
