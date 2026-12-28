@@ -2,24 +2,17 @@
 
 Page Capture is a local utility for turning a fixed screen region into an ordered image-based PDF. Select a page area once, capture one sharp image per page, review or undo captures, and export the final sequence without uploading the source material.
 
-## Development checkpoint — 2026-12-24
+## Development checkpoint — 2026-12-25
 
-Windows preview is under active development. Reported local 0.2.7.dev0 extracted portable checks and 30/30 replay turns passed; continuous-scroll stitching, live auto-advance and clean-machine OCR remain release gates. Native macOS port is separate pre-release work.
+The documented Windows preview and separate native macOS port remain pre-release work. In isolated local development, the continuous-scroll and reader-advance compatibility checks passed 11/11 and 12/12 respectively. The candidate covers tiny-overlap stitching, manual advance after durable save, callback errors and reopen/no-duplicate behavior. It is not yet merged into this default-branch source.
 
-- [Current development record and complete open issue/PR inventory](docs/DEVELOPMENT_CHECKPOINT_2026-12-24.md)
-- [Issues (2 open at checkpoint)](https://github.com/reycarrorg/page-capture/issues)
-- [Pull requests (2 open at checkpoint)](https://github.com/reycarrorg/page-capture/pulls)
+- [December 24 development record](docs/DEVELOPMENT_CHECKPOINT_2026-12-24.md)
+- [#11 — overlap and missing-content detection](https://github.com/reycarrorg/page-capture/issues/11)
+- [#10 — portable release and reader workflow acceptance](https://github.com/reycarrorg/page-capture/issues/10)
+- [PR #1 — native macOS core port](https://github.com/reycarrorg/page-capture/pull/1)
+- [Issues](https://github.com/reycarrorg/page-capture/issues) · [Pull requests](https://github.com/reycarrorg/page-capture/pulls)
 
-### Remaining acceptance work
-
-- [#11: Continuous-scroll capture: detect overlap and prevent missing content](https://github.com/reycarrorg/page-capture/issues/11)
-- [#10: Release readiness: verify Windows portable build and reader workflows](https://github.com/reycarrorg/page-capture/issues/10)
-
-### Pull request review
-
-2 open pull requests (including 0 drafts). Review individually against the current development checkpoint; open does not mean approved or merged.
-
-Project goals prioritize local processing, privacy, transparent source, performance and practical quality-of-life improvements where applicable. Installation and usage instructions below describe the repository's verified or documented baseline; local work and pending reviews are not a consumer-ready release. Existing licenses and third-party notices continue to apply.
+Visually identical repeated content can remain ambiguous; live reader auto-advance, clean-machine OCR, portable package and supported-platform acceptance are pending. Preserve manual fallback and access restrictions.
 
 ## Project status
 
