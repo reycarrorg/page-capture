@@ -131,6 +131,60 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(destination.read_bytes(), b"preserve the complete existing file")
         self.assertEqual(list(self.root.glob("*.building.pdf")), [])
 
+    def test_selected_pdf_pages_survive_an_unreadable_page_outside_the_range(self):
+        pages = [self.add_page(color) for color in ("black", "red", "blue", "green")]
+        destination = self.root / "chapter.pdf"
+        original_output = b"previous complete file"
+        destination.write_bytes(original_output)
+        self.session.page_path(pages[0]).write_bytes(b"synthetic unreadable page")
+        saved = [self.session.page_path(page).read_bytes() for page in pages]
+
+        with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+            export_pdf(self.session, destination, searchable=False)
+        self.assertEqual(destination.read_bytes(), original_output)
+
+        with patch("pagecapture.ocr._Recognizer", SyntheticRecognizer):
+            result = recognize_pages(self.session, page_range=(2, 3))
+        self.assertEqual(result, {"processed": 2, "total": 2, "skipped": 0})
+        self.assertEqual([bool(page.ocr) for page in self.session.pages], [False, True, True, False])
+
+        cancelled = threading.Event()
+
+        def stop_after_first(completed, total, _message):
+            self.assertEqual(total, 2)
+            if completed == 1:
+                cancelled.set()
+
+        with self.assertRaises(JobCancelled):
+            export_pdf(self.session, destination, page_range=(2, 3),
+                       cancel=cancelled, progress=stop_after_first)
+        self.assertEqual(destination.read_bytes(), original_output)
+        self.assertEqual(list(self.root.glob("*.building.pdf")), [])
+
+        result = export_pdf(self.session, destination, page_range=(2, 3))
+        self.assertEqual(result["pages"], 2)
+        self.assertEqual(result["searchable_pages"], 2)
+        reader = PdfReader(destination)
+        self.assertEqual(len(reader.pages), 2)
+        for selected, color in zip(reader.pages, ((255, 0, 0), (0, 0, 255)), strict=True):
+            self.assertEqual(selected.images[0].image.getpixel((0, 0)), color)
+            self.assertIn("café Ω test", " ".join(selected.extract_text().split()))
+        self.assertEqual([page.id for page in self.session.pages], [page.id for page in pages])
+        self.assertEqual([self.session.page_path(page).read_bytes() for page in pages], saved)
+
+    def test_invalid_pdf_ranges_do_not_touch_output_or_start_ocr(self):
+        self.add_page()
+        output = self.root / "invalid.pdf"
+        for page_range in ((0, 1), (1, 0), (1, 2), (True, 1), (1,), "1-1"):
+            with self.subTest(page_range=page_range):
+                with self.assertRaises(ValueError):
+                    export_pdf(self.session, output, page_range=page_range)
+                with patch("pagecapture.ocr._Recognizer") as recognizer:
+                    with self.assertRaises(ValueError):
+                        recognize_pages(self.session, page_range=page_range)
+                    recognizer.assert_not_called()
+        self.assertFalse(output.exists())
+
     def test_project_page_traversal_is_rejected_and_failed_load_releases_lock(self):
         self.add_page()
         directory = self.session.directory

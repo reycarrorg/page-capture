@@ -504,9 +504,21 @@ def ocr_available() -> dict:
     return available()
 
 
-def recognize_pages(session, language=None, cancel=None, progress=None) -> dict:
+def recognize_pages(session, language=None, cancel=None, progress=None, *, page_range=None) -> dict:
     from .ocr import recognize_pages as recognize
-    return recognize(session, language=language, cancel=cancel, progress=progress)
+    return recognize(session, language=language, cancel=cancel, progress=progress, page_range=page_range)
+
+
+def _pages_in_range(pages: list[Page], page_range: tuple[int, int] | None) -> list[Page]:
+    if page_range is None:
+        return pages
+    if (not isinstance(page_range, (tuple, list)) or len(page_range) != 2 or
+            any(type(number) is not int for number in page_range)):
+        raise ValueError("Use a one-based start and end page number.")
+    start, end = page_range
+    if not 1 <= start <= end <= len(pages):
+        raise ValueError(f"Choose a page or an increasing range between 1 and {len(pages)}.")
+    return pages[start - 1:end]
 
 
 def _ocr_matches(page: Page, language=None) -> bool:
@@ -578,19 +590,20 @@ def _draw_search_text(document, page: Page, scale: float) -> bool:
 
 
 def export_pdf(session, output_path: Path, searchable=True, compact=False, cancel=None,
-               progress=None) -> dict:
+               progress=None, *, page_range=None) -> dict:
     """Build and validate a complete PDF before replacing the selected destination."""
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen import canvas
     from pypdf import PdfReader
     session._assert_open()
-    pages = session.pages
-    if not pages:
+    project_pages = session.pages
+    if not project_pages:
         raise ValueError("Capture or import a page before exporting a PDF.")
+    pages = _pages_in_range(project_pages, page_range)
     _check_cancel(cancel)
     output_path = Path(output_path).expanduser().resolve()
     protected = {session.directory / MANIFEST_NAME, session.directory / ".pagecapture.lock"}
-    protected.update(session.page_path(page) for page in pages + session._archived)
+    protected.update(session.page_path(page) for page in project_pages + session._archived)
     if output_path in protected or output_path.is_relative_to(session.directory / "pages"):
         raise ValueError("Choose a PDF destination that does not replace a project file.")
     output_path.parent.mkdir(parents=True, exist_ok=True)

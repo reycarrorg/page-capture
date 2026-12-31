@@ -18,6 +18,7 @@ The preview package is unsigned. It does not install a certificate, change Windo
 - **Import** accepts images and PDFs, keeping their originals unchanged. PDF import has an optional page range.
 - Double-click the preview or select **Open page** for Fit/100% zoom, scrolling and full-page review. **Text** shows saved recognized text.
 - **Recognize text** uses the installed local Windows OCR engine. Choose **Searchable PDF** for export with the saved text layer.
+- **PDF pages** defaults to **All**. Enter a page number such as `4` or a range such as `2-6`, then choose **Export PDF** or press F9. Page Capture exports and, when requested, recognizes only that selection in project order. Use a range to recover intact pages when a damaged original elsewhere in the project prevents a full export.
 - **Undo** and **Restore** preserve original images. **Stop** ends a job between pages; completed pages and OCR are retained.
 
 Keyboard controls: F6 select area, F7 Undo, F8 Capture, F9 Export, F10 automatic observation, left/right arrows to review. Pin-on-top is an optional setting and is off by default.

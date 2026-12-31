@@ -45,9 +45,10 @@ class FakeHotkeys:
 
 class HiddenWorkspaceSmoke(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="pagecapture-hidden-ui-")
+        # Leave room for project and temporary capture filenames when Windows long paths are disabled.
+        self.temporary = tempfile.TemporaryDirectory(prefix="pc")
         self.directory = Path(self.temporary.name)
-        self.documents = self.directory / "redirected-documents"
+        self.documents = self.directory / "docs"
         self.local_data = self.directory / "local-app-data"
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
@@ -144,8 +145,10 @@ class HiddenWorkspaceSmoke(unittest.TestCase):
             with self._image(number) as image:
                 self.assertTrue(self.app._save_page(image))
 
-    def _cache_text(self):
+    def _cache_text(self, page_numbers=None):
         for number, page in enumerate(self.app.session.pages, 1):
+            if page_numbers is not None and number not in page_numbers:
+                continue
             text = f"Synthetic page {number}"
             self.app.session._store_ocr(page, {
                 "version": 1, "engine": "Windows.Media.Ocr", "source_sha256": page.sha256,
@@ -281,6 +284,45 @@ class HiddenWorkspaceSmoke(unittest.TestCase):
         self.assertFalse(output.exists())
         with Session.load(project_dir) as reopened:
             self.assertEqual(len(reopened.pages), 1)
+
+    def test_exporting_a_page_range_from_the_workspace(self):
+        self._add_pages(4)
+        self._cache_text(page_numbers=(2, 3))
+        self.app.searchable_pdf.set(True)
+        saved_order = [page.id for page in self.app.session.pages]
+        save_dialog = self.dialogs["asksaveasfilename"]
+
+        self.app.pdf_pages_text.set("4-2")
+        self.app.export_button.invoke()
+        self.errors.assert_called_once()
+        self.errors.reset_mock()
+        save_dialog.assert_not_called()
+        self.assertIsNone(self.app._job_thread)
+
+        target = self.directory / "chapter.pdf"
+        save_dialog.return_value = str(target)
+        self.app.pdf_pages_text.set(" 2 – 3 ")
+        self.app.export_button.invoke()
+        self.assertIsNotNone(self.app._job_thread)
+        self.assertTrue(self.app.pdf_pages_entry.instate(("disabled",)))
+        self._wait_for(lambda: self.app._job_thread is None)
+        self.assertEqual(save_dialog.call_args.kwargs["title"], "Export pages 2–3 to PDF")
+        self.assertEqual(save_dialog.call_args.kwargs["initialfile"], "Untitled capture - pages 2–3.pdf")
+        reader = PdfReader(target)
+        self.assertEqual(len(reader.pages), 2)
+        for page, number in zip(reader.pages, (2, 3), strict=True):
+            self.assertEqual(" ".join(page.extract_text().split()), f"Synthetic page {number}")
+        self.assertIn("Saved 2-page PDF (pages 2–3)", self.app.status_text.get())
+
+        self.app.searchable_pdf.set(False)
+        single = self.directory / "single.pdf"
+        save_dialog.return_value = str(single)
+        self.app.pdf_pages_text.set("4")
+        self.app.export_button.invoke()
+        self._wait_for(lambda: self.app._job_thread is None)
+        self.assertEqual(save_dialog.call_args.kwargs["title"], "Export page 4 to PDF")
+        self.assertEqual(len(PdfReader(single).pages), 1)
+        self.assertEqual([page.id for page in self.app.session.pages], saved_order)
 
 
 if __name__ == "__main__":
