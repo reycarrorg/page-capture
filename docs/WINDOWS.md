@@ -61,7 +61,9 @@ The result is `dist/PageCapture/PageCapture.exe` and `dist/PageCapture-Windows-0
 .\.windows-runtime\Scripts\python.exe windows\main.py --verify windows\.verification\sample
 ```
 
-The hidden-widget smoke check mocks hotkeys, file dialogs and all display/input presentation. It uses synthetic data and does not capture the Desktop or send keyboard/mouse input. The native CLI check creates three known sample pages, verifies original preservation, duplicates, Undo/Restore and reopening, then checks searchable PDF text independently with pypdf when OCR is available. The same `--verify` command works on the packaged executable and writes a JSON receipt into the chosen verification directory.
+The hidden-widget smoke check mocks hotkeys, file dialogs and all display/input presentation. It uses synthetic data and does not capture the Desktop or send keyboard/mouse input. The native CLI check creates three known pages in a separate sample project, verifies original preservation, duplicates, Undo/Restore and reopening, then checks the generated PDF with pypdf. It uses en-US when installed, another available Windows recognizer when needed, and image-only export when OCR is unavailable.
+
+The packaged `--verify DIRECTORY` command records the current attempt atomically in `verification.json`. The receipt includes a run ID and a status of `running`, `failed` or `passed`. A successful attempt publishes `windows-page-capture-sample.pdf` after its validation checks pass. A failed attempt leaves the previous PDF intact. Older `verification-error.json` files in a reused directory are historical records.
 
 No physical hotkey/selection verification is claimed by these automated checks. Actual protected applications, unusual monitor arrangements and other languages need their own validation. The app retains the previous engine's signed-coordinate and monitor-change checks.
 
