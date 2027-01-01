@@ -185,6 +185,80 @@ class CoreTests(unittest.TestCase):
                     recognizer.assert_not_called()
         self.assertFalse(output.exists())
 
+    def test_selected_export_recovers_after_reorder_removal_and_missing_page(self):
+        labels = {
+            (0, 0, 0): "Cover",
+            (255, 0, 0): "Contents",
+            (0, 0, 255): "Notes",
+            (0, 128, 0): "Appendix",
+            (255, 215, 0): "Index",
+        }
+        for color in labels:
+            self.add_page(color)
+
+        class PageLabelRecognizer(SyntheticRecognizer):
+            def recognize(self, image):
+                label = labels[image.getpixel((0, 0))]
+                words = [{"text": label, "x": 10, "y": 10, "width": 100, "height": 20}]
+                return {"text": label, "lines": [{"text": label, "words": words}]}
+
+        with patch("pagecapture.ocr._Recognizer", PageLabelRecognizer):
+            recognize_pages(self.session)
+        output = self.root / "previous.pdf"
+        export_pdf(self.session, output)
+        previous = output.read_bytes()
+
+        # Open a saved project whose manifest records a different page order.
+        directory = self.session.directory
+        manifest = directory / MANIFEST_NAME
+        self.session.close()
+        project = json.loads(manifest.read_text(encoding="utf-8"))
+        project["pages"] = [project["pages"][index] for index in (4, 2, 0, 3, 1)]
+        manifest.write_text(json.dumps(project), encoding="utf-8")
+        self.session = Session.load(directory)
+
+        self.session.undo_last()
+        boundary = self.session.undo_last()
+        page_range = (2, 4)
+        with self.assertRaisesRegex(ValueError, "between 1 and 3"):
+            export_pdf(self.session, output, page_range=page_range)
+        self.assertEqual(output.read_bytes(), previous)
+        self.assertEqual(self.session.restore_last(), boundary)
+
+        boundary_path = self.session.page_path(boundary)
+        original = boundary_path.read_bytes()
+        boundary_path.unlink()
+        with self.assertRaisesRegex(OSError, "original image"):
+            export_pdf(self.session, output, page_range=page_range)
+        self.assertEqual(output.read_bytes(), previous)
+        self.assertFalse(list(self.root.glob("*.building.pdf")))
+        boundary_path.write_bytes(original)
+
+        cancelled = threading.Event()
+
+        def cancel_after_render(completed, total, _message):
+            if completed == total:
+                cancelled.set()
+
+        with self.assertRaises(JobCancelled):
+            export_pdf(self.session, output, page_range=page_range,
+                       cancel=cancelled, progress=cancel_after_render)
+        self.assertEqual(output.read_bytes(), previous)
+
+        with patch("pagecapture.core.os.replace", side_effect=PermissionError("Output is in use")):
+            with self.assertRaises(PermissionError):
+                export_pdf(self.session, output, page_range=page_range)
+        self.assertEqual(output.read_bytes(), previous)
+        self.assertFalse(list(self.root.glob("*.building.pdf")))
+
+        result = export_pdf(self.session, output, page_range=page_range)
+        self.assertEqual((result["pages"], result["searchable_pages"]), (3, 3))
+        reader = PdfReader(output)
+        expected = ((0, 0, 255), (0, 0, 0), (0, 128, 0))
+        for page, color in zip(reader.pages, expected, strict=True):
+            self.assertEqual(page.images[0].image.getpixel((0, 0)), color)
+            self.assertEqual(" ".join(page.extract_text().split()), labels[color])
+
     def test_project_page_traversal_is_rejected_and_failed_load_releases_lock(self):
         self.add_page()
         directory = self.session.directory

@@ -21,7 +21,7 @@ from PIL import Image, ImageTk
 from . import legacy_engine as engine
 from .ui_viewer import PageViewer
 from .core import (
-    JobCancelled, Session, _pages_in_range, documents_directory, export_pdf, import_files,
+    JobCancelled, Session, _ocr_matches, _pages_in_range, documents_directory, export_pdf, import_files,
     list_sessions, ocr_available, recognize_pages,
 )
 
@@ -62,6 +62,7 @@ class PageCaptureApp(engine.PageCaptureApp):
         self._closing = False
         self._closed = False
         self._job_thread: threading.Thread | None = None
+        self._choosing_pdf_destination = False
         self._job_cancel = threading.Event()
         self._events: queue.Queue = queue.Queue()
         self._preview_job = None
@@ -277,6 +278,9 @@ class PageCaptureApp(engine.PageCaptureApp):
         self.root.attributes("-topmost", self.pin_on_top.get())
 
     def _blocked(self) -> bool:
+        if self._choosing_pdf_destination:
+            self.set_status("Finish choosing the PDF destination first.")
+            return True
         if self._job_thread is not None or self._closing:
             self.set_status("Wait for the current job, or press Stop.")
             return True
@@ -659,8 +663,14 @@ class PageCaptureApp(engine.PageCaptureApp):
             self.pdf_pages_entry.selection_range(0, "end")
             return
         searchable = bool(self.searchable_pdf.get())
-        if searchable and not self.ocr_capability.get("available") and not all(page.ocr for page in selected_pages):
-            messagebox.showinfo("Searchable PDF", "Text recognition is unavailable. Turn off Searchable PDF to export the original images.\n\n" + self.ocr_capability.get("reason", ""), parent=self.root)
+        if (searchable and not self.ocr_capability.get("available")
+                and not all(_ocr_matches(page) for page in selected_pages)):
+            messagebox.showinfo(
+                "Searchable PDF",
+                "Some selected pages need local text recognition. Turn off Searchable PDF to export their images.\n\n"
+                + self.ocr_capability.get("reason", ""),
+                parent=self.root,
+            )
             return
         self.exports_root.mkdir(parents=True, exist_ok=True)
         filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", session.title).strip(" .") or "Captured pages"
@@ -670,9 +680,22 @@ class PageCaptureApp(engine.PageCaptureApp):
             scope = f"page {first}" if first == last else f"pages {first}–{last}"
             filename += f" - {scope}"
         title = f"Export {scope} to PDF" if scope else "Export PDF"
-        selected = filedialog.asksaveasfilename(parent=self.root, title=title, initialdir=str(self.exports_root),
-                                               initialfile=filename + ".pdf", defaultextension=".pdf", filetypes=[("PDF document", "*.pdf")])
-        if not selected:
+        self._choosing_pdf_destination = True
+        try:
+            selected = filedialog.asksaveasfilename(
+                parent=self.root, title=title, initialdir=str(self.exports_root),
+                initialfile=filename + ".pdf", defaultextension=".pdf", filetypes=[("PDF document", "*.pdf")],
+            )
+        finally:
+            self._choosing_pdf_destination = False
+        if not selected or self._closing:
+            return
+        try:
+            current_pages = _pages_in_range(self.session.pages, page_range)
+        except ValueError:
+            current_pages = []
+        if session is not self.session or [page.id for page in current_pages] != [page.id for page in selected_pages]:
+            self._error("PDF pages changed", ValueError("Review the selected pages and try exporting again."))
             return
         output = Path(selected)
         compact = bool(self.compact_pdf.get())
