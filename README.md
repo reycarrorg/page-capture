@@ -1,4 +1,21 @@
-# Page Capture
+<div align="center">
+  <img src="windows/assets/pagecapture.png" width="112" alt="Page Capture icon">
+  <h1>Page Capture</h1>
+  <p><strong>Turn a selected region or imported pages into a PDF you can check page by page.</strong></p>
+  <p>Windows preview · Local projects · Optional offline OCR</p>
+  <p><a href="#quick-start">Quick start</a> · <a href="#windows-application">Windows application</a> · <a href="#project-status">Project status</a> · <a href="#privacy">Privacy</a> · <a href="#licensing">Licensing</a></p>
+</div>
+
+## Quick start
+
+Start with the [Windows guide](docs/WINDOWS.md) for the unsigned preview and build instructions. Extract the complete portable folder so the executable can find its runtime.
+
+1. Choose **New project**, then import three numbered sample images. For an authorized screen source, use <kbd>F6</kbd> to mark the page and <kbd>F8</kbd> to capture it.
+2. Check the thumbnails. Open a page at 100% to inspect its first and last lines. Try **Undo** and **Restore** before exporting.
+3. Press <kbd>F9</kbd> and export an image-only PDF. Reopen it and confirm all three pages are present, legible and in order.
+4. For text search, run **Recognize text** with a suitable Windows OCR language installed. Export a **Searchable PDF** and look for a distinctive word.
+
+**Automatic** waits for page changes to settle. You still turn the pages. For source review, follow the [entry point](windows/main.py), [interfaces](windows/API.md) and [Windows regression tests](windows/tests).
 
 Page Capture is a local utility for turning a fixed screen region into an ordered image-based PDF. Select a page area once, capture one sharp image per page, review or undo captures, and export the final sequence without uploading the source material.
 
@@ -17,7 +34,7 @@ Windows preview is under active development. Reported local 0.2.7.dev0 extracted
 
 ### Pull request review
 
-2 open pull requests (including 0 drafts). Review individually against the current development checkpoint; open does not mean approved or merged.
+The counts above describe the December checkpoint. Check the [current review queue](https://github.com/reycarrorg/page-capture/pulls) before relying on any proposed change.
 
 Project goals prioritize local processing, privacy, transparent source, performance and practical quality-of-life improvements where applicable. Installation and usage instructions below describe the repository's verified or documented baseline; local work and pending reviews are not a consumer-ready release. Existing licenses and third-party notices continue to apply.
 
