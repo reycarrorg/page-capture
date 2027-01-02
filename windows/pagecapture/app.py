@@ -21,7 +21,7 @@ from PIL import Image, ImageTk
 from . import legacy_engine as engine
 from .ui_viewer import PageViewer
 from .core import (
-    JobCancelled, Session, documents_directory, export_pdf, import_files,
+    JobCancelled, Session, _ocr_matches, _pages_in_range, documents_directory, export_pdf, import_files,
     list_sessions, ocr_available, recognize_pages,
 )
 
@@ -62,6 +62,7 @@ class PageCaptureApp(engine.PageCaptureApp):
         self._closing = False
         self._closed = False
         self._job_thread: threading.Thread | None = None
+        self._choosing_pdf_destination = False
         self._job_cancel = threading.Event()
         self._events: queue.Queue = queue.Queue()
         self._preview_job = None
@@ -86,6 +87,7 @@ class PageCaptureApp(engine.PageCaptureApp):
         self.pin_on_top = tk.BooleanVar(value=False)
         self.ocr_capability = ocr_available()
         self.searchable_pdf = tk.BooleanVar(value=bool(self.ocr_capability.get("available")))
+        self.pdf_pages_text = tk.StringVar(value="All")
         self.language = tk.StringVar(value="Automatic")
         self.status_text = tk.StringVar(value="Select a page area or import a document to begin.")
         self.region_text = tk.StringVar(value="No area selected · F6 to select")
@@ -236,6 +238,12 @@ class PageCaptureApp(engine.PageCaptureApp):
         options.pack(fill="x", pady=(9, 8))
         ttk.Checkbutton(options, text="Searchable PDF", variable=self.searchable_pdf).pack(side="left")
         ttk.Checkbutton(options, text="Compact PDF", variable=self.compact_pdf).pack(side="left", padx=(10, 12))
+        self._label(options, "PDF pages", size=9, color=MUTED, bg=BG).pack(side="left")
+        self.pdf_pages_entry = ttk.Entry(options, textvariable=self.pdf_pages_text, width=8)
+        self.pdf_pages_entry.pack(side="left", padx=(5, 12))
+        # Editing the range must not invoke the project's recoverable Undo or Restore.
+        for key in ("<Control-z>", "<Control-Shift-Z>"):
+            self.pdf_pages_entry.bind(key, lambda _event: "break")
         self._label(options, "Settle", size=9, color=MUTED, bg=BG).pack(side="left")
         ttk.Spinbox(options, textvariable=self.delay_seconds, from_=0.2, to=3, increment=0.1, width=4).pack(side="left", padx=5)
         self._label(options, "s", size=9, color=MUTED, bg=BG).pack(side="left")
@@ -270,6 +278,9 @@ class PageCaptureApp(engine.PageCaptureApp):
         self.root.attributes("-topmost", self.pin_on_top.get())
 
     def _blocked(self) -> bool:
+        if self._choosing_pdf_destination:
+            self.set_status("Finish choosing the PDF destination first.")
+            return True
         if self._job_thread is not None or self._closing:
             self.set_status("Wait for the current job, or press Stop.")
             return True
@@ -568,6 +579,7 @@ class PageCaptureApp(engine.PageCaptureApp):
         self.selected_virtual_bounds = None
         self.last_signature = None
         self._active_index = -1
+        self.pdf_pages_text.set("All")
         self.region_text.set("No area selected · F6 to select")
         self._refresh_pages()
         self._refresh_library()
@@ -633,15 +645,57 @@ class PageCaptureApp(engine.PageCaptureApp):
         if not self.pages:
             self.set_status("Capture or import a page before exporting.")
             return
+        session = self.session
+        raw_range = self.pdf_pages_text.get().strip()
+        page_range = None
+        try:
+            if raw_range and raw_range.casefold() != "all":
+                match = re.fullmatch(r"([0-9]+)(?:\s*[-–]\s*([0-9]+))?", raw_range)
+                if not match:
+                    raise ValueError("Enter All, a page number, or a range such as 2-6.")
+                start, end = match.groups()
+                page_range = int(start), int(end or start)
+            selected_pages = _pages_in_range(session.pages, page_range)
+        except ValueError as error:
+            self.set_status(str(error), "warning")
+            messagebox.showerror("PDF pages", str(error), parent=self.root)
+            self.pdf_pages_entry.focus_set()
+            self.pdf_pages_entry.selection_range(0, "end")
+            return
         searchable = bool(self.searchable_pdf.get())
-        if searchable and not self.ocr_capability.get("available") and not all(page.ocr for page in self.session.pages):
-            messagebox.showinfo("Searchable PDF", "Text recognition is unavailable. Turn off Searchable PDF to export the original images.\n\n" + self.ocr_capability.get("reason", ""), parent=self.root)
+        if (searchable and not self.ocr_capability.get("available")
+                and not all(_ocr_matches(page) for page in selected_pages)):
+            messagebox.showinfo(
+                "Searchable PDF",
+                "Some selected pages need local text recognition. Turn off Searchable PDF to export their images.\n\n"
+                + self.ocr_capability.get("reason", ""),
+                parent=self.root,
+            )
             return
         self.exports_root.mkdir(parents=True, exist_ok=True)
-        filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", self.session.title).strip(" .") or "Captured pages"
-        selected = filedialog.asksaveasfilename(parent=self.root, title="Export PDF", initialdir=str(self.exports_root),
-                                               initialfile=filename + ".pdf", defaultextension=".pdf", filetypes=[("PDF document", "*.pdf")])
-        if not selected:
+        filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", session.title).strip(" .") or "Captured pages"
+        scope = ""
+        if page_range is not None:
+            first, last = page_range
+            scope = f"page {first}" if first == last else f"pages {first}–{last}"
+            filename += f" - {scope}"
+        title = f"Export {scope} to PDF" if scope else "Export PDF"
+        self._choosing_pdf_destination = True
+        try:
+            selected = filedialog.asksaveasfilename(
+                parent=self.root, title=title, initialdir=str(self.exports_root),
+                initialfile=filename + ".pdf", defaultextension=".pdf", filetypes=[("PDF document", "*.pdf")],
+            )
+        finally:
+            self._choosing_pdf_destination = False
+        if not selected or self._closing:
+            return
+        try:
+            current_pages = _pages_in_range(self.session.pages, page_range)
+        except ValueError:
+            current_pages = []
+        if session is not self.session or [page.id for page in current_pages] != [page.id for page in selected_pages]:
+            self._error("PDF pages changed", ValueError("Review the selected pages and try exporting again."))
             return
         output = Path(selected)
         compact = bool(self.compact_pdf.get())
@@ -649,11 +703,14 @@ class PageCaptureApp(engine.PageCaptureApp):
 
         def operation(progress):
             if searchable and self.ocr_capability.get("available"):
-                recognize_pages(self.session, language=language, cancel=self._job_cancel, progress=progress)
-            return export_pdf(self.session, output, searchable=searchable, compact=compact, cancel=self._job_cancel, progress=progress)
+                recognize_pages(session, language=language, cancel=self._job_cancel, progress=progress,
+                                page_range=page_range)
+            return export_pdf(session, output, searchable=searchable, compact=compact,
+                              cancel=self._job_cancel, progress=progress, page_range=page_range)
 
         def done(result):
-            self.set_status(f"Saved {result['pages']}-page PDF · {result['searchable_pages']} searchable pages · {result['path']}")
+            detail = f" ({scope})" if scope else ""
+            self.set_status(f"Saved {result['pages']}-page PDF{detail} · {result['searchable_pages']} searchable pages · {result['path']}")
             messagebox.showinfo("PDF exported", f"{result['pages']} pages exported.\n{result['searchable_pages']} pages include recognized text.\n\n{result['path']}", parent=self.root)
 
         self._run_job("Creating PDF", operation, done)
@@ -661,6 +718,7 @@ class PageCaptureApp(engine.PageCaptureApp):
     def _set_busy(self, busy: bool) -> None:
         for button in self._action_buttons:
             button.configure(state="disabled" if busy else "normal")
+        self.pdf_pages_entry.configure(state="disabled" if busy else "normal")
         self.library.configure(state="disabled" if busy else "normal")
         if not busy and not self.ocr_capability.get("available"):
             self.ocr_button.configure(text="Text unavailable")

@@ -45,9 +45,10 @@ class FakeHotkeys:
 
 class HiddenWorkspaceSmoke(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="pagecapture-hidden-ui-")
+        # Leave room for project and temporary capture filenames when Windows long paths are disabled.
+        self.temporary = tempfile.TemporaryDirectory(prefix="pc")
         self.directory = Path(self.temporary.name)
-        self.documents = self.directory / "redirected-documents"
+        self.documents = self.directory / "docs"
         self.local_data = self.directory / "local-app-data"
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
@@ -144,8 +145,10 @@ class HiddenWorkspaceSmoke(unittest.TestCase):
             with self._image(number) as image:
                 self.assertTrue(self.app._save_page(image))
 
-    def _cache_text(self):
+    def _cache_text(self, page_numbers=None):
         for number, page in enumerate(self.app.session.pages, 1):
+            if page_numbers is not None and number not in page_numbers:
+                continue
             text = f"Synthetic page {number}"
             self.app.session._store_ocr(page, {
                 "version": 1, "engine": "Windows.Media.Ocr", "source_sha256": page.sha256,
@@ -281,6 +284,122 @@ class HiddenWorkspaceSmoke(unittest.TestCase):
         self.assertFalse(output.exists())
         with Session.load(project_dir) as reopened:
             self.assertEqual(len(reopened.pages), 1)
+
+    def test_exporting_a_page_range_from_the_workspace(self):
+        self._add_pages(4)
+        self._cache_text(page_numbers=(2, 3))
+        self.app.searchable_pdf.set(True)
+        saved_order = [page.id for page in self.app.session.pages]
+        save_dialog = self.dialogs["asksaveasfilename"]
+
+        self.app.pdf_pages_text.set("4-2")
+        self.app.export_button.invoke()
+        self.errors.assert_called_once()
+        self.errors.reset_mock()
+        save_dialog.assert_not_called()
+        self.assertIsNone(self.app._job_thread)
+
+        target = self.directory / "chapter.pdf"
+        save_dialog.return_value = str(target)
+        self.app.pdf_pages_text.set(" 2 – 3 ")
+        self.app.export_button.invoke()
+        self.assertIsNotNone(self.app._job_thread)
+        self.assertTrue(self.app.pdf_pages_entry.instate(("disabled",)))
+        self._wait_for(lambda: self.app._job_thread is None)
+        self.assertEqual(save_dialog.call_args.kwargs["title"], "Export pages 2–3 to PDF")
+        self.assertEqual(save_dialog.call_args.kwargs["initialfile"], "Untitled capture - pages 2–3.pdf")
+        reader = PdfReader(target)
+        self.assertEqual(len(reader.pages), 2)
+        for page, number in zip(reader.pages, (2, 3), strict=True):
+            self.assertEqual(" ".join(page.extract_text().split()), f"Synthetic page {number}")
+        self.assertIn("Saved 2-page PDF (pages 2–3)", self.app.status_text.get())
+
+        self.app.searchable_pdf.set(False)
+        single = self.directory / "single.pdf"
+        save_dialog.return_value = str(single)
+        self.app.pdf_pages_text.set("4")
+        self.app.export_button.invoke()
+        self._wait_for(lambda: self.app._job_thread is None)
+        self.assertEqual(save_dialog.call_args.kwargs["title"], "Export page 4 to PDF")
+        self.assertEqual(len(PdfReader(single).pages), 1)
+        self.assertEqual([page.id for page in self.app.session.pages], saved_order)
+
+    def test_pdf_destination_picker_blocks_capture_and_undo_hotkeys(self):
+        self._add_pages(3)
+        self.app.pdf_pages_text.set("2-3")
+        self.app.searchable_pdf.set(False)
+        expected = [page.id for page in self.app.session.pages]
+        output = self.directory / "chapter.pdf"
+        self.app.export_button.invoke()
+        self.assertIsNone(self.app._job_thread)
+        self.assertFalse(output.exists())
+
+        def choose_destination(**_):
+            # The native dialog pumps Tk events while the destination is being chosen.
+            self.app.hotkey_events.put(("undo", None))
+            self.app.hotkey_events.put(("capture", None))
+            self.root.after_cancel(self.app._hotkey_job)
+            self.app._process_hotkey_events()
+            return str(output)
+
+        def save_replacement():
+            with self._image(4) as image:
+                self.app._save_page(image)
+
+        self.dialogs["asksaveasfilename"].side_effect = choose_destination
+        with patch.object(ui.engine.PageCaptureApp, "capture_page", side_effect=save_replacement):
+            self.app.export_button.invoke()
+            self._wait_for(lambda: self.app._job_thread is None)
+
+        reader = PdfReader(output)
+        boundary = [page.images[0].image.getpixel((30, 30)) for page in reader.pages]
+        self.assertEqual(boundary, [(80, 70, 110), (110, 70, 110)])
+        self.assertEqual([page.id for page in self.app.session.pages], expected)
+
+    def test_export_requires_review_if_the_selected_pages_change_in_the_picker(self):
+        self._add_pages(3)
+        self.app.pdf_pages_text.set("2-3")
+        output = self.directory / "existing.pdf"
+        export_pdf(self.app.session, output, searchable=False)
+        previous = output.read_bytes()
+
+        def choose_destination(**_):
+            # Simulate an in-process project update outside the widget callbacks.
+            self.app.session._commit(pages=list(reversed(self.app.session.pages)))
+            return str(output)
+
+        self.dialogs["asksaveasfilename"].side_effect = choose_destination
+        self.app.export_button.invoke()
+        self.assertIsNone(self.app._job_thread)
+        self.assertEqual(self.errors.call_args.args[0], "PDF pages changed")
+        self.assertEqual(output.read_bytes(), previous)
+
+    def test_stale_selected_ocr_cannot_replace_an_existing_searchable_pdf(self):
+        self._add_pages(3)
+        self._cache_text(page_numbers=(2, 3))
+        self.app.pdf_pages_text.set("2-3")
+        self.app.searchable_pdf.set(True)
+        output = self.directory / "chapter.pdf"
+        export_pdf(self.app.session, output, page_range=(2, 3))
+        saved = output.read_bytes()
+
+        page = self.app.session.pages[2]
+        self.app.session._store_ocr(page, dict(page.ocr, source_sha256="0" * 64))
+        save_dialog = self.dialogs["asksaveasfilename"]
+        save_dialog.return_value = str(output)
+        self.app.export_button.invoke()
+        self._wait_for(lambda: self.app._job_thread is None)
+
+        self.assertTrue(output.read_bytes() == saved, "Searchable PDF was replaced despite stale OCR")
+        save_dialog.assert_not_called()
+        self.assertEqual(self.info.call_args.args[0], "Searchable PDF")
+
+        self._cache_text(page_numbers=(3,))
+        self.app.export_button.invoke()
+        self._wait_for(lambda: self.app._job_thread is None)
+        reader = PdfReader(output)
+        self.assertEqual([" ".join(page.extract_text().split()) for page in reader.pages],
+                         ["Synthetic page 2", "Synthetic page 3"])
 
 
 if __name__ == "__main__":

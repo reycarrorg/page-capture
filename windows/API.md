@@ -24,8 +24,10 @@ Module functions:
 - `list_sessions(base_dir: Path) -> list[dict]`: each has `directory` (str), `title`, `page_count`, `updated_at`; metadata only, no full image/hash scan for library listing.
 - `import_files(session, paths: list[Path], cancel=None, progress=None, dpi=144, page_range=None) -> int`: images and rendered PDF pages, order preserved; optional one-based `(start,end)` range for one PDF; no silent skipped failures.
 - `ocr_available() -> dict`: `available`, `languages` (language-code strings), `reason`. Windows.Media.Ocr via official PyWinRT packages. No downloaded model/API.
-- `recognize_pages(session, language=None, cancel=None, progress=None) -> dict`: `processed`, `total`, `skipped`; retain word boxes for a searchable text layer. Cached OCR is valid only for the exact source hash.
-- `export_pdf(session, output_path: Path, searchable=True, compact=False, cancel=None, progress=None) -> dict`: `path` (str), `pages` (int), `searchable_pages` (int). Does not implicitly run OCR. Missing OCR is reflected honestly in count; UI runs recognition first when requested and available.
+- `recognize_pages(session, language=None, cancel=None, progress=None, *, page_range=None) -> dict` returns `processed`, `total` and `skipped`. It saves word boxes for the searchable text layer. Cached OCR is valid only for the exact source hash.
+- `export_pdf(session, output_path: Path, searchable=True, compact=False, cancel=None, progress=None, *, page_range=None) -> dict` returns `path`, `pages` and `searchable_pages`. The UI runs recognition before export when requested and available.
+
+For OCR and export, `page_range` is an optional one-based inclusive `(start, end)` in the project's current page order. The default covers the whole project. A single page uses the same start and end.
 - `JobCancelled` exception.
 
 Progress callback: `progress(completed: int, total: int, message: str)` called in worker thread. Cancel: `threading.Event`; operations raise JobCancelled between pages. Module functions are synchronous wrappers suitable for Tk background threads.

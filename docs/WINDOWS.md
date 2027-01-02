@@ -18,6 +18,7 @@ The preview package is unsigned. It does not install a certificate, change Windo
 - **Import** accepts images and PDFs, keeping their originals unchanged. PDF import has an optional page range.
 - Double-click the preview or select **Open page** for Fit/100% zoom, scrolling and full-page review. **Text** shows saved recognized text.
 - **Recognize text** uses the installed local Windows OCR engine. Choose **Searchable PDF** for export with the saved text layer.
+- **PDF pages** defaults to **All**. Enter a page number such as `4` or a range such as `2-6`, then choose **Export PDF** or press F9. The range uses the page numbers shown in the current project. Page Capture exports and, when requested, recognizes only that selection. Use a range to recover intact pages when a damaged original elsewhere in the project prevents a full export. Searchable export requires valid saved text for all selected pages when local OCR is unavailable.
 - **Undo** and **Restore** preserve original images. **Stop** ends a job between pages; completed pages and OCR are retained.
 
 Keyboard controls: F6 select area, F7 Undo, F8 Capture, F9 Export, F10 automatic observation, left/right arrows to review. Pin-on-top is an optional setting and is off by default.
@@ -60,7 +61,9 @@ The result is `dist/PageCapture/PageCapture.exe` and `dist/PageCapture-Windows-0
 .\.windows-runtime\Scripts\python.exe windows\main.py --verify windows\.verification\sample
 ```
 
-The hidden-widget smoke check mocks hotkeys, file dialogs and all display/input presentation. It uses synthetic data and does not capture the Desktop or send keyboard/mouse input. The native CLI check creates three known sample pages, verifies original preservation, duplicates, Undo/Restore and reopening, then checks searchable PDF text independently with pypdf when OCR is available. The same `--verify` command works on the packaged executable and writes a JSON receipt into the chosen verification directory.
+The hidden-widget smoke check mocks hotkeys, file dialogs and all display/input presentation. It uses synthetic data and does not capture the Desktop or send keyboard/mouse input. The native CLI check creates three known pages in a separate sample project, verifies original preservation, duplicates, Undo/Restore and reopening, then checks the generated PDF with pypdf. It uses en-US when installed, another available Windows recognizer when needed, and image-only export when OCR is unavailable.
+
+The packaged `--verify DIRECTORY` command records the current attempt atomically in `verification.json`. The receipt includes a run ID and a status of `running`, `failed` or `passed`. A successful attempt publishes `windows-page-capture-sample.pdf` after its validation checks pass. A failed attempt leaves the previous PDF intact. Older `verification-error.json` files in a reused directory are historical records.
 
 No physical hotkey/selection verification is claimed by these automated checks. Actual protected applications, unusual monitor arrangements and other languages need their own validation. The app retains the previous engine's signed-coordinate and monitor-change checks.
 

@@ -11,7 +11,7 @@ import os
 
 from PIL import Image
 
-from .core import _check_cancel, _now, _ocr_matches, _progress
+from .core import _check_cancel, _now, _ocr_matches, _pages_in_range, _progress
 
 
 def _bindings():
@@ -127,23 +127,25 @@ class _Recognizer:
             rgb.close()
 
 
-def recognize_pages(session, language=None, cancel=None, progress=None) -> dict:
+def recognize_pages(session, language=None, cancel=None, progress=None, *, page_range=None) -> dict:
     """Recognize one verified source at a time and atomically cache each result."""
     session._assert_open()
     if language is not None and (not isinstance(language, str) or not language.strip()):
         raise ValueError("Select an installed Windows OCR language.")
-    pages = session.pages
+    pages = _pages_in_range(session.pages, page_range)
     total, processed, skipped = len(pages), 0, 0
+    first = page_range[0] if page_range is not None else 1
     _check_cancel(cancel)
     _progress(progress, 0, total, "Preparing local OCR")
     recognizer = None
     for completed, page in enumerate(pages, 1):
+        number = first + completed - 1
         _check_cancel(cancel)
         # Even cached OCR requires a fresh checksum check of the real source file.
         payload = session._read_page(page)
         if _ocr_matches(page, language):
             skipped += 1
-            _progress(progress, completed, total, f"Reused local OCR for page {completed}")
+            _progress(progress, completed, total, f"Reused local OCR for page {number}")
             continue
         if recognizer is None:
             recognizer = _Recognizer(language)
@@ -158,9 +160,9 @@ def recognize_pages(session, language=None, cancel=None, progress=None) -> dict:
         # Reject malformed native output instead of saving a cache that cannot export.
         from dataclasses import replace
         if not _ocr_matches(replace(page, ocr=cache), language):
-            raise ValueError(f"Windows returned invalid OCR positions for page {completed}.")
+            raise ValueError(f"Windows returned invalid OCR positions for page {number}.")
         session._store_ocr(page, cache)
         processed += 1
-        _progress(progress, completed, total, f"Recognized page {completed} of {total} locally")
+        _progress(progress, completed, total, f"Recognized page {number} locally")
     _check_cancel(cancel)
     return {"processed": processed, "total": total, "skipped": skipped}
